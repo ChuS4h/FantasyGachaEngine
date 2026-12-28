@@ -82,6 +82,51 @@ test("rejects a pity state belonging to another banner", () => {
   assert.throws(() => engine.summon({ bannerId: "other-banner", pityCount: 0, totalPulls: 0 }, 1), /different banner/);
 });
 
+
+test("soft pity increases the configured rarity rate and keeps total probability at 100", () => {
+  const cfg = config({
+    rates: [
+      { id: "common", name: "Common", rate: 90 },
+      { id: "legendary", name: "Legendary", rate: 10 }
+    ],
+    banners: [{
+      id: "test-banner", name: "Test Banner", featuredRarity: "legendary",
+      featuredChance: 0, featured: [],
+      pity: { enabled: true, softPity: 2, hardPity: 4, guaranteedRarity: "legendary", softPityIncrease: 5 }
+    }]
+  });
+  const engine = new GachaEngine(cfg, "test-banner", { random: () => 0 });
+  const atSoftPity = engine.adjustRates(1, engine.banner.pity);
+  const afterSoftPity = engine.adjustRates(2, engine.banner.pity);
+  assert.equal(atSoftPity.find(r => r.id === "legendary").rate, 10);
+  assert.equal(afterSoftPity.find(r => r.id === "legendary").rate, 15);
+  assert.equal(afterSoftPity.reduce((sum, r) => sum + r.rate, 0), 100);
+});
+
+test("ten-pull processes ten individual pulls and updates the pull counter", () => {
+  const engine = new GachaEngine(config(), "test-banner", { random: () => 0 });
+  const result = engine.summon(engine.createState(), 10);
+  assert.equal(result.results.length, 10);
+  assert.equal(result.state.totalPulls, 10);
+  assert.equal(result.results[9].pullNumber, 10);
+});
+
+test("pity states remain isolated between banners", () => {
+  const cfg = config({
+    banners: [
+      { id: "banner-a", name: "Banner A", featuredRarity: "legendary", featuredChance: 0, featured: [], pity: { enabled: true, softPity: 2, hardPity: 3, guaranteedRarity: "legendary", softPityIncrease: 0 } },
+      { id: "banner-b", name: "Banner B", featuredRarity: "legendary", featuredChance: 0, featured: [], pity: { enabled: true, softPity: 2, hardPity: 3, guaranteedRarity: "legendary", softPityIncrease: 0 } }
+    ]
+  });
+  const a = new GachaEngine(cfg, "banner-a", { random: () => 0 });
+  const b = new GachaEngine(cfg, "banner-b", { random: () => 0 });
+  const progressedA = a.summon(a.createState(), 2).state;
+  const freshB = b.createState();
+  assert.equal(progressedA.pityCount, 2);
+  assert.equal(freshB.pityCount, 0);
+  assert.throws(() => b.summon(progressedA, 1), /different banner/);
+});
+
 test("rejects invalid pull counts", () => {
   const engine = new GachaEngine(config(), "test-banner", { random: () => 0 });
   assert.throws(() => engine.summon(engine.createState(), 0), /between 1 and 100/);
