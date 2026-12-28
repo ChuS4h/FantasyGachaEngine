@@ -33,7 +33,9 @@ function normalizeSave(raw) {
   return migrated;
 }
 let player = defaults();
-let saveStatus = "Loading save…";\nlet inventoryCategory = "all";\nlet selectedInventoryId = null;
+let saveStatus = "Loading save…";
+let inventoryCategory = "all";
+let selectedInventoryId = null;
 function status(message) { saveStatus = message; if (el("save-status")) el("save-status").textContent = message; }
 async function save() {
   try { await saveManager.save(player); status("Saved locally · " + saveManager.mode); }
@@ -77,7 +79,8 @@ function renderInventory(all) {
       '<p class="muted">' + escapeHtml(selected.element || "Unclassified") + '</p><p>' + escapeHtml(selected.description || "No description has been added yet.") + '</p><div class="detail-owned">OWNED <b>×' + selected.count + '</b></div>';
   } else el("inventory-detail").innerHTML = '<p class="muted">Select an item to inspect its details.</p>';
 }
-\nfunction render() {
+
+function render() {
   rebuildEngine();
   const banner = activeBanner();
   el("currency").textContent = player.currency.toLocaleString();
