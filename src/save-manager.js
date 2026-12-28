@@ -25,6 +25,24 @@ function validSave(value) {
     Array.isArray(value.history) && Number.isFinite(value.currency) && value.currency >= 0;
 }
 
+function migrateLegacy(value) {
+  if (!value || typeof value !== "object") return null;
+  const states = value.bannerStates && typeof value.bannerStates === "object"
+    ? value.bannerStates
+    : value.state && typeof value.state === "object"
+      ? { [value.state.bannerId || "starfall-convocation"]: value.state }
+      : null;
+  if (!states) return null;
+  const migrated = {
+    saveVersion: 1,
+    bannerStates: states,
+    collection: value.collection && typeof value.collection === "object" ? value.collection : {},
+    history: Array.isArray(value.history) ? value.history : [],
+    currency: Number.isFinite(value.currency) && value.currency >= 0 ? value.currency : 1600
+  };
+  return validSave(migrated) ? migrated : null;
+}
+
 export class SaveManager {
   constructor() { this.db = null; this.mode = "localStorage"; }
 
@@ -34,8 +52,8 @@ export class SaveManager {
       this.mode = "IndexedDB";
       const current = await this.readDatabase();
       if (!current) {
-        const legacy = this.readLegacy();
-        if (legacy && validSave(legacy)) await this.writeDatabase(legacy);
+        const legacy = migrateLegacy(this.readLegacy());
+        if (legacy) await this.writeDatabase(legacy);
       }
     } catch (error) {
       this.db = null;
@@ -73,17 +91,25 @@ export class SaveManager {
       try {
         const data = await this.readDatabase();
         if (data && validSave(data)) return data;
-      } catch (error) { console.warn("Database read failed; checking fallback.", error); }
+      } catch (error) {
+        console.warn("Database read failed; falling back to localStorage.", error);
+        this.db = null;
+        this.mode = "localStorage";
+      }
     }
-    const legacy = this.readLegacy();
-    return validSave(legacy) ? legacy : null;
+    const legacy = migrateLegacy(this.readLegacy());
+    return legacy;
   }
 
   async save(data) {
     if (!validSave(data)) throw new Error("Refusing to save invalid player data.");
     if (this.db) {
       try { await this.writeDatabase(data); return; }
-      catch (error) { console.warn("Database write failed; using localStorage.", error); }
+      catch (error) {
+        console.warn("Database write failed; switching to localStorage.", error);
+        this.db = null;
+        this.mode = "localStorage";
+      }
     }
     try { localStorage.setItem(LEGACY_KEY, JSON.stringify(data)); }
     catch { throw new Error("Save failed. Browser storage may be full or disabled."); }
@@ -106,7 +132,7 @@ export class SaveManager {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async importFile(file) {
