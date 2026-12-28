@@ -33,7 +33,7 @@ function normalizeSave(raw) {
   return migrated;
 }
 let player = defaults();
-let saveStatus = "Loading save…";
+let saveStatus = "Loading save…";\nlet inventoryCategory = "all";\nlet selectedInventoryId = null;
 function status(message) { saveStatus = message; if (el("save-status")) el("save-status").textContent = message; }
 async function save() {
   try { await saveManager.save(player); status("Saved locally · " + saveManager.mode); }
@@ -51,7 +51,33 @@ function rebuildEngine() {
   for (const b of config.banners) if (!player.bannerStates[b.id]) player.bannerStates[b.id] = new GachaEngine(config, b.id).createState();
   engine = new GachaEngine(config, activeBannerId);
 }
-function render() {
+function renderInventory(all) {
+  const owned = Object.entries(player.collection).map(([id,count]) => {
+    const found = all.find(item => item.id === id);
+    if (!found) return null;
+    const banner = config.banners.find(b => (b.featured || []).some(x => x.id === id));
+    const rarity = banner ? config.rates.find(r => r.id === banner.featuredRarity) : config.rates.find(r => (config.pool[r.id] || []).some(x => x.id === id));
+    return { ...found, count, rarityId: rarity?.id || "common", rarityName: rarity?.name || "Common", category: found.category || "character" };
+  }).filter(Boolean);
+  const query = (el("inventory-search")?.value || "").trim().toLowerCase();
+  const rarityFilter = el("inventory-rarity")?.value || "all";
+  const visible = owned.filter(item => (inventoryCategory === "all" || item.category === inventoryCategory) && (rarityFilter === "all" || item.rarityId === rarityFilter) && (item.name || "").toLowerCase().includes(query));
+  el("collection-grid").innerHTML = visible.length ? visible.map(item =>
+    '<button class="inventory-item rarity-' + escapeHtml(item.rarityId) + (selectedInventoryId === item.id ? ' selected' : '') + '" data-item-id="' + escapeHtml(item.id) + '">' +
+    (item.imageUrl ? '<img src="' + escapeHtml(item.imageUrl) + '" alt="' + escapeHtml(item.name) + '" loading="lazy">' : '<span class="inventory-fallback">' + escapeHtml(item.emoji || "✦") + '</span>') +
+    '<span class="inventory-item-info"><b>' + escapeHtml(item.name) + '</b><small>' + escapeHtml(item.rarityName.toUpperCase()) + ' · ×' + item.count + '</small></span></button>'
+  ).join("") : '<p class="muted inventory-empty">No matching items yet. Try another category or summon.</p>';
+  document.querySelectorAll("[data-category]").forEach(button => button.classList.toggle("active", button.dataset.category === inventoryCategory));
+  const selected = owned.find(item => item.id === selectedInventoryId) || visible[0];
+  if (selected) {
+    selectedInventoryId = selected.id;
+    el("inventory-detail").innerHTML = '<div class="detail-art rarity-' + escapeHtml(selected.rarityId) + '">' +
+      (selected.imageUrl ? '<img src="' + escapeHtml(selected.imageUrl) + '" alt="' + escapeHtml(selected.name) + '">' : '<span class="detail-fallback">' + escapeHtml(selected.emoji || "✦") + '</span>') + '</div>' +
+      '<p class="eyebrow">' + escapeHtml(selected.rarityName) + ' · ' + escapeHtml(selected.category) + '</p><h2>' + escapeHtml(selected.name) + '</h2>' +
+      '<p class="muted">' + escapeHtml(selected.element || "Unclassified") + '</p><p>' + escapeHtml(selected.description || "No description has been added yet.") + '</p><div class="detail-owned">OWNED <b>×' + selected.count + '</b></div>';
+  } else el("inventory-detail").innerHTML = '<p class="muted">Select an item to inspect its details.</p>';
+}
+\nfunction render() {
   rebuildEngine();
   const banner = activeBanner();
   el("currency").textContent = player.currency.toLocaleString();
@@ -65,11 +91,7 @@ function render() {
   el("banner-select").innerHTML = config.banners.map(b => '<option value="' + escapeHtml(b.id) + '">' + escapeHtml(b.name) + '</option>').join("");
   el("banner-select").value = activeBannerId;
   const all = Object.values(config.pool).flat().concat(...config.banners.map(b => b.featured || []));
-  el("collection-grid").innerHTML = Object.entries(player.collection).length ? Object.entries(player.collection).map(([id,n]) => {
-    const x = all.find(a => a.id === id);
-    const rarity = config.rates.find(r => (config.pool[r.id] || []).some(a => a.id === id) || config.banners.some(b => b.featuredRarity === r.id && (b.featured || []).some(a => a.id === id)));
-    return '<article class="card"><span class="emoji">' + escapeHtml(x?.emoji || "✦") + '</span><small>' + escapeHtml(rarity?.name || "Unknown") + ' · OWNED ×' + n + '</small><h3>' + escapeHtml(x?.name || id) + '</h3><p class="muted">' + escapeHtml(x?.element || "") + '</p></article>';
-  }).join("") : '<p class="muted">Your codex is empty. Make your first summon.</p>';
+  renderInventory(all);
   el("history-list").innerHTML = player.history.length ? player.history.map(x => '<div class="row"><span>' + escapeHtml(x.emoji || "✦") + ' ' + escapeHtml(x.name) + '<small class="history-banner">' + escapeHtml(config.banners.find(b => b.id === x.bannerId)?.name || x.bannerId) + '</small></span><b>' + escapeHtml(x.rarityName) + '</b></div>').join("") : '<p class="muted">No summon records yet.</p>';
   el("rates").innerHTML = config.rates.map(r => '<div class="row"><span>' + escapeHtml(r.name) + '</span><b>' + r.rate + '%</b></div>').join("");
   const p = banner.pity;
@@ -121,6 +143,10 @@ document.querySelectorAll("[data-view]").forEach(button => button.addEventListen
 }));
 el("banner-select").addEventListener("change", event => { activeBannerId = event.target.value; rebuildEngine(); render(); });
 el("one").onclick = () => summon(1); el("ten").onclick = () => summon(10);
+el("inventory-tabs").addEventListener("click", event => { const button = event.target.closest("[data-category]"); if (!button) return; inventoryCategory = button.dataset.category; render(); });
+el("inventory-search").addEventListener("input", () => render());
+el("inventory-rarity").addEventListener("change", () => render());
+el("collection-grid").addEventListener("click", event => { const button = event.target.closest("[data-item-id]"); if (!button) return; selectedInventoryId = button.dataset.itemId; render(); });
 el("edit-banner").addEventListener("change", renderEditor);
 el("banner-form").addEventListener("submit", async event => {
   event.preventDefault();
