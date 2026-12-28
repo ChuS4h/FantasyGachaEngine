@@ -10,7 +10,8 @@ let engine = new GachaEngine(config, activeBannerId);
 const defaults = () => ({
   saveVersion: 1,
   bannerStates: Object.fromEntries(config.banners.map(b => [b.id, new GachaEngine(config, b.id).createState()])),
-  collection: {}, history: [], currency: 1600
+  collection: {}, history: [], currency: 1600,
+  rewardState: { lastDailyClaim: null, dailyPulls: 0, lastQuestClaim: null }
 });
 function normalizeSave(raw) {
   const base = defaults();
@@ -28,6 +29,8 @@ function normalizeSave(raw) {
     } : new GachaEngine(config, banner.id).createState();
   }
   migrated.collection = raw.collection && typeof raw.collection === "object" ? raw.collection : {};
+  migrated.rewardState = { ...base.rewardState, ...(raw.rewardState || {}) };
+  migrated.rewardState.dailyPulls = Math.max(0, Number(migrated.rewardState.dailyPulls) || 0);
   migrated.history = Array.isArray(raw.history) ? raw.history.slice(0, 100) : [];
   migrated.currency = Number.isFinite(raw.currency) && raw.currency >= 0 ? raw.currency : 1600;
   return migrated;
@@ -80,10 +83,53 @@ function renderInventory(all) {
   } else el("inventory-detail").innerHTML = '<p class="muted">Select an item to inspect its details.</p>';
 }
 
+function localDateKey() {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-");
+}
+function resetDailyRewardsIfNeeded() {
+  const today = localDateKey();
+  if (player.rewardState.lastDailyClaim !== today) player.rewardState.dailyPulls = 0;
+  if (player.rewardState.lastQuestClaim !== today) player.rewardState.lastQuestClaim = null;
+}
+async function claimDailyReward() {
+  resetDailyRewardsIfNeeded();
+  const today = localDateKey();
+  if (player.rewardState.lastDailyClaim === today) return alert("Daily reward already claimed. Come back tomorrow!");
+  player.rewardState.lastDailyClaim = today;
+  player.currency += 300;
+  render(); await save();
+  alert("Daily reward claimed: +300 Astral Shards!");
+}
+async function claimPullQuest() {
+  resetDailyRewardsIfNeeded();
+  if (player.rewardState.dailyPulls < 10) return alert("Complete 10 summons today to claim this quest.");
+  if (player.rewardState.lastQuestClaim === localDateKey()) return alert("Today's quest reward has already been claimed.");
+  player.rewardState.lastQuestClaim = localDateKey();
+  player.currency += 500;
+  render(); await save();
+  alert("Quest completed: +500 Astral Shards!");
+}
+async function grantTestShards() {
+  const amount = Number(el("admin-shards").value);
+  if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) return alert("Enter a whole number from 1 to 1,000,000.");
+  player.currency += amount;
+  el("admin-shards").value = "";
+  render(); await save();
+  alert("Added " + amount.toLocaleString() + " test shards.");
+}
 function render() {
   rebuildEngine();
   const banner = activeBanner();
   el("currency").textContent = player.currency.toLocaleString();
+  resetDailyRewardsIfNeeded();
+  const today = localDateKey();
+  el("daily-reward-status").textContent = player.rewardState.lastDailyClaim === today ? "CLAIMED TODAY" : "READY TO CLAIM";
+  el("daily-reward").disabled = player.rewardState.lastDailyClaim === today;
+  el("quest-progress").textContent = Math.min(player.rewardState.dailyPulls,10) + " / 10 summons today";
+  el("quest-reward").disabled = player.rewardState.dailyPulls < 10 || player.rewardState.lastQuestClaim === today;
+  el("quest-status").textContent = player.rewardState.lastQuestClaim === today ? "CLAIMED TODAY" : "REWARD: 500 SHARDS";
+
   el("pity").textContent = activeState().pityCount;
   el("banner-name").textContent = banner.name.toUpperCase();
   el("banner-subtitle").textContent = banner.subtitle;
@@ -109,6 +155,8 @@ async function summon(count) {
     const result = engine.summon(activeState(), count);
     player.bannerStates[activeBannerId] = result.state;
     player.currency -= cost;
+    resetDailyRewardsIfNeeded();
+    player.rewardState.dailyPulls += count;
     for (const item of result.results) { player.collection[item.id] = (player.collection[item.id] || 0) + 1; player.history.unshift(item); }
     player.history = player.history.slice(0, 100);
     render(); await save();
@@ -146,6 +194,9 @@ document.querySelectorAll("[data-view]").forEach(button => button.addEventListen
 }));
 el("banner-select").addEventListener("change", event => { activeBannerId = event.target.value; rebuildEngine(); render(); });
 el("one").onclick = () => summon(1); el("ten").onclick = () => summon(10);
+el("daily-reward").onclick = claimDailyReward;
+el("quest-reward").onclick = claimPullQuest;
+el("grant-shards").onclick = grantTestShards;
 el("inventory-tabs").addEventListener("click", event => { const button = event.target.closest("[data-category]"); if (!button) return; inventoryCategory = button.dataset.category; render(); });
 el("inventory-search").addEventListener("input", () => render());
 el("inventory-rarity").addEventListener("change", () => render());
