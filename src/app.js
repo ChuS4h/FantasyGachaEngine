@@ -2,15 +2,14 @@ import { GachaEngine } from "./gacha-engine.js";
 import { demoConfig } from "../data/demo-data.js";
 import { SaveManager } from "./save-manager.js";
 
-const KEY = "astral-archive-save";
 const el = id => document.getElementById(id);
-const banners = demoConfig.banners;
 const saveManager = new SaveManager();
-let activeBannerId = banners[0].id;
-let engine = new GachaEngine(demoConfig, activeBannerId);
+let config = structuredClone(demoConfig);
+let activeBannerId = config.banners[0].id;
+let engine = new GachaEngine(config, activeBannerId);
 const defaults = () => ({
   saveVersion: 1,
-  bannerStates: Object.fromEntries(banners.map(b => [b.id, new GachaEngine(demoConfig, b.id).createState()])),
+  bannerStates: Object.fromEntries(config.banners.map(b => [b.id, new GachaEngine(config, b.id).createState()])),
   collection: {}, history: [], currency: 1600
 });
 function normalizeSave(raw) {
@@ -18,16 +17,15 @@ function normalizeSave(raw) {
   if (!raw || typeof raw !== "object") return base;
   const migrated = { ...base, ...raw, saveVersion: 1 };
   migrated.bannerStates = { ...base.bannerStates, ...(raw.bannerStates || {}) };
-  if (raw.state && !raw.bannerStates) migrated.bannerStates[banners[0].id] = raw.state;
-  for (const banner of banners) {
+  if (raw.state && !raw.bannerStates) migrated.bannerStates[config.banners[0].id] = raw.state;
+  for (const banner of config.banners) {
     const state = migrated.bannerStates[banner.id];
-    if (!state || typeof state !== "object") migrated.bannerStates[banner.id] = base.bannerStates[banner.id];
-    else migrated.bannerStates[banner.id] = {
-      ...base.bannerStates[banner.id], ...state, bannerId: banner.id,
+    migrated.bannerStates[banner.id] = state && typeof state === "object" ? {
+      ...new GachaEngine(config, banner.id).createState(), ...state, bannerId: banner.id,
       pityCount: Math.max(0, Number(state.pityCount) || 0),
       totalPulls: Math.max(0, Number(state.totalPulls) || 0),
       guaranteedFeatured: Boolean(state.guaranteedFeatured)
-    };
+    } : new GachaEngine(config, banner.id).createState();
   }
   migrated.collection = raw.collection && typeof raw.collection === "object" ? raw.collection : {};
   migrated.history = Array.isArray(raw.history) ? raw.history.slice(0, 100) : [];
@@ -35,27 +33,26 @@ function normalizeSave(raw) {
   return migrated;
 }
 let player = defaults();
-let saveTimer;
 let saveStatus = "Loading save…";
-function setSaveStatus(message) {
-  saveStatus = message;
-  const status = el("save-status");
-  if (status) status.textContent = message;
-}
+function status(message) { saveStatus = message; if (el("save-status")) el("save-status").textContent = message; }
 async function save() {
-  clearTimeout(saveTimer);
-  try {
-    await saveManager.save(player);
-    setSaveStatus("Saved locally · " + saveManager.mode);
-  } catch (error) {
-    setSaveStatus("Save failed · export a backup");
-    alert(error.message);
-  }
+  try { await saveManager.save(player); status("Saved locally · " + saveManager.mode); }
+  catch (error) { status("Save failed · export a backup"); alert(error.message); }
 }
-function activeBanner() { return banners.find(b => b.id === activeBannerId); }
+async function saveContent() {
+  try { await saveManager.saveContent(config); status("Content saved locally · " + saveManager.mode); }
+  catch (error) { alert("Could not save content: " + error.message); }
+}
+function activeBanner() { return config.banners.find(b => b.id === activeBannerId) || config.banners[0]; }
 function activeState() { return player.bannerStates[activeBannerId]; }
-
+function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function rebuildEngine() {
+  activeBannerId = config.banners.some(b => b.id === activeBannerId) ? activeBannerId : config.banners[0].id;
+  for (const b of config.banners) if (!player.bannerStates[b.id]) player.bannerStates[b.id] = new GachaEngine(config, b.id).createState();
+  engine = new GachaEngine(config, activeBannerId);
+}
 function render() {
+  rebuildEngine();
   const banner = activeBanner();
   el("currency").textContent = player.currency.toLocaleString();
   el("pity").textContent = activeState().pityCount;
@@ -65,19 +62,20 @@ function render() {
   el("featured-label").textContent = "FEATURED: " + (banner.featured[0]?.name ?? "None");
   el("hard-pity").textContent = banner.pity.enabled ? banner.pity.hardPity : "OFF";
   el("featured-rate").textContent = Math.round((banner.featuredChance ?? 0) * 100) + "%";
-  el("banner-select").innerHTML = banners.map(b => '<option value="' + b.id + '">' + b.name + '</option>').join("");
+  el("banner-select").innerHTML = config.banners.map(b => '<option value="' + escapeHtml(b.id) + '">' + escapeHtml(b.name) + '</option>').join("");
   el("banner-select").value = activeBannerId;
-  const all = Object.values(demoConfig.pool).flat().concat(...banners.map(b => b.featured));
+  const all = Object.values(config.pool).flat().concat(...config.banners.map(b => b.featured || []));
   el("collection-grid").innerHTML = Object.entries(player.collection).length ? Object.entries(player.collection).map(([id,n]) => {
     const x = all.find(a => a.id === id);
-    const rarity = demoConfig.rates.find(r => (demoConfig.pool[r.id] || []).some(a => a.id === id) || banners.some(b => b.featuredRarity === r.id && b.featured.some(a => a.id === id)));
-    return '<article class="card"><span class="emoji">' + (x?.emoji || "✦") + '</span><small>' + (rarity?.name || "Unknown") + ' · OWNED ×' + n + '</small><h3>' + (x?.name || id) + '</h3><p class="muted">' + (x?.element || "") + '</p></article>';
+    const rarity = config.rates.find(r => (config.pool[r.id] || []).some(a => a.id === id) || config.banners.some(b => b.featuredRarity === r.id && (b.featured || []).some(a => a.id === id)));
+    return '<article class="card"><span class="emoji">' + escapeHtml(x?.emoji || "✦") + '</span><small>' + escapeHtml(rarity?.name || "Unknown") + ' · OWNED ×' + n + '</small><h3>' + escapeHtml(x?.name || id) + '</h3><p class="muted">' + escapeHtml(x?.element || "") + '</p></article>';
   }).join("") : '<p class="muted">Your codex is empty. Make your first summon.</p>';
-  el("history-list").innerHTML = player.history.length ? player.history.map(x => '<div class="row"><span>' + (x.emoji || "✦") + ' ' + x.name + '<small class="history-banner">' + (banners.find(b => b.id === x.bannerId)?.name || x.bannerId) + '</small></span><b>' + x.rarityName + '</b></div>').join("") : '<p class="muted">No summon records yet.</p>';
-  el("rates").innerHTML = demoConfig.rates.map(r => '<div class="row"><span>' + r.name + '</span><b>' + r.rate + '%</b></div>').join("");
+  el("history-list").innerHTML = player.history.length ? player.history.map(x => '<div class="row"><span>' + escapeHtml(x.emoji || "✦") + ' ' + escapeHtml(x.name) + '<small class="history-banner">' + escapeHtml(config.banners.find(b => b.id === x.bannerId)?.name || x.bannerId) + '</small></span><b>' + escapeHtml(x.rarityName) + '</b></div>').join("") : '<p class="muted">No summon records yet.</p>';
+  el("rates").innerHTML = config.rates.map(r => '<div class="row"><span>' + escapeHtml(r.name) + '</span><b>' + r.rate + '%</b></div>').join("");
   const p = banner.pity;
-  el("pity-config").innerHTML = [["Banner",banner.name],["Enabled",p.enabled ? "Yes" : "No"],["Soft pity",p.softPity],["Hard pity",p.hardPity],["Pity rarity",p.guaranteedRarity],["Pity on this banner",activeState().pityCount]].map(x => '<div class="row"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>').join("");
-  setSaveStatus(saveStatus);
+  el("pity-config").innerHTML = [["Banner",banner.name],["Enabled",p.enabled ? "Yes" : "No"],["Soft pity",p.softPity],["Hard pity",p.hardPity],["Pity rarity",p.guaranteedRarity],["Pity on this banner",activeState().pityCount]].map(x => '<div class="row"><span>' + escapeHtml(x[0]) + '</span><b>' + escapeHtml(x[1]) + '</b></div>').join("");
+  renderEditor();
+  if (el("save-status")) el("save-status").textContent = saveStatus;
 }
 async function summon(count) {
   const cost = count * 160;
@@ -88,50 +86,108 @@ async function summon(count) {
     player.currency -= cost;
     for (const item of result.results) { player.collection[item.id] = (player.collection[item.id] || 0) + 1; player.history.unshift(item); }
     player.history = player.history.slice(0, 100);
-    render();
-    await save();
-    el("results").innerHTML = result.results.map(x => '<div class="result"><span class="emoji">' + x.emoji + '</span><b>' + x.name + '</b><small>' + x.rarityName + (x.featured ? ' · FEATURED' : '') + (x.hardPity ? ' · HARD PITY' : '') + '</small></div>').join("");
+    render(); await save();
+    el("results").innerHTML = result.results.map(x => '<div class="result"><span class="emoji">' + escapeHtml(x.emoji) + '</span><b>' + escapeHtml(x.name) + '</b><small>' + escapeHtml(x.rarityName) + (x.featured ? ' · FEATURED' : '') + (x.hardPity ? ' · HARD PITY' : '') + '</small></div>').join("");
     el("modal").classList.remove("hidden");
   } catch (error) { alert("Summon failed: " + error.message); }
 }
+function renderEditor() {
+  const select = el("edit-banner");
+  if (!select) return;
+  const selected = select.value || activeBannerId;
+  select.innerHTML = config.banners.map(b => '<option value="' + escapeHtml(b.id) + '">' + escapeHtml(b.name) + '</option>').join("");
+  select.value = config.banners.some(b => b.id === selected) ? selected : config.banners[0].id;
+  const banner = config.banners.find(b => b.id === select.value);
+  if (banner) {
+    el("edit-banner-name").value = banner.name;
+    el("edit-banner-subtitle").value = banner.subtitle;
+    el("edit-soft-pity").value = banner.pity.softPity ?? "";
+    el("edit-hard-pity").value = banner.pity.hardPity ?? "";
+    el("edit-featured-chance").value = Math.round((banner.featuredChance ?? .5) * 100);
+    el("edit-featured-name").value = banner.featured[0]?.name || "";
+    el("edit-featured-emoji").value = banner.featured[0]?.emoji || "✨";
+  }
+  const rarity = el("character-rarity");
+  rarity.innerHTML = config.rates.map(r => '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.name) + '</option>').join("");
+  const list = [];
+  for (const r of config.rates) for (const c of config.pool[r.id] || []) list.push({ ...c, rarityId:r.id, featured:false });
+  for (const b of config.banners) for (const c of b.featured || []) list.push({ ...c, rarityId:b.featuredRarity, featured:true, bannerName:b.name });
+  el("content-list").innerHTML = list.map(c => '<div class="row editor-row"><span>' + escapeHtml(c.emoji) + ' ' + escapeHtml(c.name) + '<small>' + escapeHtml(c.rarityId) + (c.featured ? ' · featured / ' + escapeHtml(c.bannerName) : '') + '</small></span><b>' + escapeHtml(c.element || "") + '</b></div>').join("") || '<p class="muted">No characters yet.</p>';
+}
+function slug(value) { return value.toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""); }
 document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("active", x === button));
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("active", x.id === button.dataset.view));
 }));
-el("banner-select").addEventListener("change", event => { activeBannerId = event.target.value; engine = new GachaEngine(demoConfig, activeBannerId); render(); });
-el("one").onclick = () => summon(1);
-el("ten").onclick = () => summon(10);
-el("export-save").onclick = () => {
-  try { saveManager.exportFile(player); setSaveStatus("Backup exported"); }
-  catch (error) { alert(error.message); }
+el("banner-select").addEventListener("change", event => { activeBannerId = event.target.value; rebuildEngine(); render(); });
+el("one").onclick = () => summon(1); el("ten").onclick = () => summon(10);
+el("edit-banner").addEventListener("change", renderEditor);
+el("banner-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const b = config.banners.find(x => x.id === el("edit-banner").value);
+  if (!b) return;
+  const soft = Number(el("edit-soft-pity").value), hard = Number(el("edit-hard-pity").value), chance = Number(el("edit-featured-chance").value);
+  if (!el("edit-banner-name").value.trim() || !el("edit-featured-name").value.trim() || !Number.isInteger(hard) || hard < 1 || !Number.isInteger(soft) || soft < 1 || soft > hard || !Number.isFinite(chance) || chance < 0 || chance > 100) return alert("Check banner name, featured name, pity values and chance (0–100%).");
+  b.name = el("edit-banner-name").value.trim(); b.subtitle = el("edit-banner-subtitle").value.trim();
+  b.pity = { ...b.pity, enabled:true, softPity:soft, hardPity:hard, guaranteedRarity:b.featuredRarity, softPityIncrease:b.pity.softPityIncrease ?? 5 };
+  b.featuredChance = chance / 100;
+  if (b.featured[0]) { b.featured[0].name = el("edit-featured-name").value.trim(); b.featured[0].emoji = el("edit-featured-emoji").value.trim() || "✨"; }
+  await saveContent(); render();
+});
+el("new-banner").onclick = async () => {
+  const name = prompt("New banner name:");
+  if (!name?.trim()) return;
+  const id = slug(name);
+  if (!id || config.banners.some(b => b.id === id)) return alert("Banner name is invalid or already exists.");
+  const rarity = config.rates.find(r => r.id === "legendary") || config.rates.at(-1);
+  const banner = { id, name:name.trim(), subtitle:"A new adventure awaits.", featuredRarity:rarity.id, featuredChance:.5, featured:[{id:id+"-featured",name:"New Featured Hero",emoji:"✨",element:"Arcane",weight:1}], pity:{enabled:true,softPity:70,hardPity:90,guaranteedRarity:rarity.id,softPityIncrease:5} };
+  try { new GachaEngine({ ...config, banners:[...config.banners,banner] }, id); } catch(e) { return alert(e.message); }
+  config.banners.push(banner); player.bannerStates[id] = new GachaEngine(config,id).createState();
+  activeBannerId = id; rebuildEngine(); await saveContent(); await save(); render();
 };
+el("delete-banner").onclick = async () => {
+  if (config.banners.length <= 1) return alert("At least one banner must remain.");
+  const id = el("edit-banner").value;
+  const b = config.banners.find(x => x.id === id);
+  if (!b || !confirm('Delete banner "' + b.name + '"? Its pity state is also removed.')) return;
+  config.banners = config.banners.filter(x => x.id !== id); delete player.bannerStates[id];
+  activeBannerId = config.banners[0].id; rebuildEngine(); await saveContent(); await save(); render();
+};
+el("character-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const name = el("character-name").value.trim(), rarity = el("character-rarity").value;
+  const id = slug(name);
+  if (!id || !name) return alert("Enter a valid character name.");
+  if (Object.values(config.pool).flat().some(c => c.id === id) || config.banners.some(b => b.featured.some(c => c.id === id))) return alert("A character with this name/ID already exists.");
+  config.pool[rarity] ||= [];
+  config.pool[rarity].push({ id, name, emoji:el("character-emoji").value.trim() || "✨", element:el("character-element").value.trim() || "Unknown" });
+  await saveContent(); event.target.reset(); render();
+});
+el("export-save").onclick = () => { try { saveManager.exportFile(player); status("Backup exported"); } catch(e) { alert(e.message); } };
 el("import-save").onclick = () => el("backup-file").click();
 el("backup-file").addEventListener("change", async event => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  if (!confirm("Importing a backup will replace the current local progress. Export your current save first if you want to keep it. Continue?")) { event.target.value = ""; return; }
-  try {
-    player = normalizeSave(await saveManager.importFile(file));
-    render();
-    setSaveStatus("Backup restored successfully");
-    alert("Backup restored.");
-  } catch (error) { alert("Import failed: " + error.message); }
-  event.target.value = "";
+  const file = event.target.files?.[0]; if (!file) return;
+  if (!confirm("Importing a backup replaces current local progress. Export first if needed. Continue?")) { event.target.value=""; return; }
+  try { player = normalizeSave(await saveManager.importFile(file)); render(); status("Backup restored successfully"); alert("Backup restored."); }
+  catch(e) { alert("Import failed: " + e.message); }
+  event.target.value="";
 });
 el("close").onclick = el("done").onclick = () => el("modal").classList.add("hidden");
 el("modal").addEventListener("click", event => { if (event.target.id === "modal") el("modal").classList.add("hidden"); });
-
 async function start() {
   const mode = await saveManager.init();
+  const savedConfig = await saveManager.loadContent();
+  if (savedConfig) {
+    try { config = validateContent(savedConfig); } catch(e) { console.warn("Saved content invalid; using demo content.",e); }
+  }
   const loaded = await saveManager.load();
-  player = normalizeSave(loaded);
-  render();
-  setSaveStatus((loaded ? "Save loaded" : "New save created") + " · " + mode);
-  await save();
+  player = normalizeSave(loaded); rebuildEngine(); render();
+  status((loaded ? "Save loaded" : "New save created") + " · " + mode);
+  await save(); if (!savedConfig) await saveContent();
 }
-start().catch(error => {
-  console.error(error);
-  player = defaults();
-  render();
-  setSaveStatus("Storage initialization failed");
-});
+function validateContent(value) {
+  if (!value || !Array.isArray(value.rates) || !value.pool || !Array.isArray(value.banners) || !value.banners.length) throw new Error("Invalid content configuration.");
+  for (const b of value.banners) new GachaEngine(value,b.id);
+  return structuredClone(value);
+}
+start().catch(error => { console.error(error); player=defaults(); render(); status("Storage initialization failed"); });
