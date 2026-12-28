@@ -34,4 +34,4 @@ Deploy using GitHub Pages or another static host. ES modules require HTTP(S); do
 Progress is stored in the current browser on the current device. Use **Export Backup** regularly. **Import Backup** replaces the current local progress after confirmation. Clearing browser site data can still erase the local save; keep backup files somewhere safe.
 
 ## Limitations
-This is a local simulation. Client-side state can be modified and local saves do not sync across devices. It is not suitable for a competitive or real-money economy without a trusted server. Full CRUD dashboard and automated tests remain future work.
+This is a local simulation. Client-side state can be modified and local saves do not sync across devices. It is not suitable for a competitive or real-money economy without a trusted server. Phase 4 adds local CRUD-style banner editing (create, update, delete) and character creation, with content stored in IndexedDB and localStorage fallback. Character deletion, rarity-rate editing, and automated tests remain future work.
