@@ -22,14 +22,20 @@ export class GachaEngine {
       if (!Number.isInteger(pity.hardPity) || pity.hardPity < 1) throw new Error("Hard pity must be a positive integer.");
       if (!this.config.rates.some(r => r.id === pity.guaranteedRarity)) throw new Error("Pity rarity is not configured.");
       if (pity.softPity != null && (!Number.isInteger(pity.softPity) || pity.softPity < 1 || pity.softPity > pity.hardPity)) throw new Error("Soft pity must be between 1 and hard pity.");
-      if ((pity.softPityIncrease ?? 0) < 0) throw new Error("Soft pity increase cannot be negative.");
+      const softPityIncrease = pity.softPityIncrease ?? 0;
+      if (!Number.isFinite(softPityIncrease) || softPityIncrease < 0) {
+        throw new Error("Soft pity increase must be a finite non-negative number.");
+      }
     }
     const featured = this.banner.featured ?? [];
     for (const item of featured) {
       if (!item.id || !Number.isFinite(item.weight ?? 1) || (item.weight ?? 1) < 0) throw new Error("Invalid featured reward entry.");
     }
     if (featured.length && featured.reduce((sum, x) => sum + (x.weight ?? 1), 0) <= 0) throw new Error("Featured reward weights must total above zero.");
-    if ((this.banner.featuredChance ?? 0) < 0 || (this.banner.featuredChance ?? 0) > 1) throw new Error("Featured chance must be between 0 and 1.");
+    const featuredChance = this.banner.featuredChance ?? 0;
+    if (!Number.isFinite(featuredChance) || featuredChance < 0 || featuredChance > 1) {
+      throw new Error("Featured chance must be a finite number between 0 and 1.");
+    }
   }
 
   createState() {
