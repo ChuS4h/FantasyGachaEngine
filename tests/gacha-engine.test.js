@@ -127,6 +127,16 @@ test("pity states remain isolated between banners", () => {
   assert.throws(() => b.summon(progressedA, 1), /different banner/);
 });
 
+test("rejects non-finite soft-pity increase and featured chance", () => {
+  const invalidIncrease = config();
+  invalidIncrease.banners[0].pity.softPityIncrease = Number.NaN;
+  assert.throws(() => new GachaEngine(invalidIncrease, "test-banner"), /finite non-negative/);
+
+  const invalidChance = config();
+  invalidChance.banners[0].featuredChance = Number.POSITIVE_INFINITY;
+  assert.throws(() => new GachaEngine(invalidChance, "test-banner"), /finite number between 0 and 1/);
+});
+
 test("rejects invalid pull counts", () => {
   const engine = new GachaEngine(config(), "test-banner", { random: () => 0 });
   assert.throws(() => engine.summon(engine.createState(), 0), /between 1 and 100/);
