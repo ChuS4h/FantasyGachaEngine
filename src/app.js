@@ -87,7 +87,7 @@ async function summon(count) {
     for (const item of result.results) { player.collection[item.id] = (player.collection[item.id] || 0) + 1; player.history.unshift(item); }
     player.history = player.history.slice(0, 100);
     render(); await save();
-    el("results").innerHTML = result.results.map(x => '<div class="result"><span class="emoji">' + escapeHtml(x.emoji) + '</span><b>' + escapeHtml(x.name) + '</b><small>' + escapeHtml(x.rarityName) + (x.featured ? ' · FEATURED' : '') + (x.hardPity ? ' · HARD PITY' : '') + '</small></div>').join("");
+    el("results").innerHTML = result.results.map(x => '<div class="result rarity-' + escapeHtml(x.rarityId) + (x.featured ? ' featured-result' : '') + '"><span class="emoji">' + escapeHtml(x.emoji) + '</span><b>' + escapeHtml(x.name) + '</b><small>' + escapeHtml(x.rarityName) + (x.featured ? ' · FEATURED' : '') + (x.hardPity ? ' · HARD PITY' : '') + '</small></div>').join("");
     el("modal").classList.remove("hidden");
   } catch (error) { alert("Summon failed: " + error.message); }
 }
